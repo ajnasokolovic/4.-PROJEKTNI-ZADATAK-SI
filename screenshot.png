@@ -1,0 +1,172 @@
+let currentPage  = 1;
+let totalPages   = 1;
+let editingId    = null;
+let searchQuery  = '';
+
+const COLORS = ['av0','av1','av2','av3','av4','av5','av6','av7'];
+
+const $ = id => document.getElementById(id);
+const formTitle    = $('form-title');
+const formIco      = $('form-ico');
+const modeTag      = $('mode-tag');
+const submitBtn    = $('submit-btn');
+const cancelBtn    = $('cancel-btn');
+const alertBox     = $('alert-box');
+const tableBody    = $('table-body');
+const searchInput  = $('search-input');
+const totalCount   = $('total-count');
+const paginationEl = $('pagination');
+
+function validateForm() {
+  let valid = true;
+  ['ime','prezime','email'].forEach(f => {
+    const input = $('f-' + f);
+    const errEl = document.querySelector(`[data-for="${f}"]`);
+    input.classList.remove('error');
+    errEl.style.display = 'none'; errEl.textContent = '';
+  });
+  const ime     = $('f-ime').value.trim();
+  const prezime = $('f-prezime').value.trim();
+  const email   = $('f-email').value.trim();
+  if (!ime)    { showFieldError('ime','Ime je obavezno.');        valid = false; }
+  if (!prezime){ showFieldError('prezime','Prezime je obavezno.');valid = false; }
+  if (!email)  { showFieldError('email','Email je obavezan.');    valid = false; }
+  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { showFieldError('email','Email format nije ispravan.'); valid = false; }
+  return valid;
+}
+function showFieldError(field, msg) {
+  const input = $('f-' + field);
+  const errEl = document.querySelector(`[data-for="${field}"]`);
+  input.classList.add('error'); errEl.textContent = msg; errEl.style.display = 'block';
+}
+
+function showAlert(msg, type = 'success') {
+  alertBox.className = `alert alert-${type}`;
+  alertBox.textContent = msg; alertBox.style.display = 'block';
+  clearTimeout(alertBox._t);
+  alertBox._t = setTimeout(() => alertBox.style.display = 'none', 3200);
+}
+
+function loadUsers(page = 1) {
+  currentPage = page;
+  tableBody.innerHTML = '<tr><td colspan="5" class="loading">⏳ Učitavam...</td></tr>';
+  fetch(`read.php?page=${page}&search=${encodeURIComponent(searchQuery)}`)
+    .then(r => r.json())
+    .then(data => {
+      if (!data.success) { tableBody.innerHTML = `<tr><td colspan="5" class="loading">⚠️ Greška.</td></tr>`; return; }
+      totalPages = data.total_pages || 1;
+      if (totalCount) totalCount.textContent = data.total;
+      if (!data.users.length) {
+        tableBody.innerHTML = `<tr><td colspan="5"><div class="empty-state"><div class="icon">${searchQuery?'🔍':'💗'}</div>${searchQuery?'Nema rezultata.':'Nema korisnika. Dodaj prvog!'}</div></td></tr>`;
+        renderPagination(); return;
+      }
+      tableBody.innerHTML = data.users.map((u,i) => {
+        const ini = (u.ime[0]+(u.prezime[0]||'')).toUpperCase();
+        const cl  = COLORS[(u.id-1)%COLORS.length];
+        const dt  = new Date(u.created_at).toLocaleDateString('bs-BA',{day:'2-digit',month:'2-digit',year:'numeric'});
+        return `<tr class="row-in" style="animation-delay:${i*.04}s">
+          <td class="id-mono">#${u.id}</td>
+          <td><div class="name-cell"><div class="user-avatar ${cl}">${ini}</div>${escHtml(u.ime)} ${escHtml(u.prezime)}</div></td>
+          <td class="email-cell">${escHtml(u.email)}</td>
+          <td class="id-mono">${dt}</td>
+          <td><div class="td-actions">
+            <button class="btn btn-edit"   onclick="startEdit(${u.id},'${escHtml(u.ime)}','${escHtml(u.prezime)}','${escHtml(u.email)}')">✏️ Edit</button>
+            <button class="btn btn-delete" onclick="deleteUser(${u.id},'${escHtml(u.ime)} ${escHtml(u.prezime)}')">🗑️ Delete</button>
+          </div></td>
+        </tr>`;
+      }).join('');
+      renderPagination();
+    })
+    .catch(() => { tableBody.innerHTML = `<tr><td colspan="5" class="loading">❌ Greška pri konekciji.</td></tr>`; });
+}
+
+function renderPagination() {
+  if (!paginationEl) return;
+  if (totalPages <= 1) { paginationEl.innerHTML = ''; return; }
+  let html = `<button class="page-btn" onclick="loadUsers(${currentPage-1})" ${currentPage===1?'disabled':''}>‹</button>`;
+  for (let i=1;i<=totalPages;i++) html += `<button class="page-btn ${i===currentPage?'active':''}" onclick="loadUsers(${i})">${i}</button>`;
+  html += `<button class="page-btn" onclick="loadUsers(${currentPage+1})" ${currentPage===totalPages?'disabled':''}>›</button>`;
+  paginationEl.innerHTML = html;
+}
+
+$('user-form').addEventListener('submit', function(e) {
+  e.preventDefault();
+  if (!validateForm()) return;
+  const formData = new FormData(this);
+  const url = editingId ? 'update.php' : 'create.php';
+  if (editingId) formData.append('id', editingId);
+  submitBtn.disabled = true;
+  fetch(url, { method: 'POST', body: formData })
+    .then(r => r.json())
+    .then(data => {
+      if (data.success) { showAlert(data.message, 'success'); resetForm(); loadUsers(currentPage); }
+      else showAlert(data.errors.join(' '), 'error');
+    })
+    .catch(() => showAlert('Greška pri slanju podataka.', 'error'))
+    .finally(() => { submitBtn.disabled = false; submitBtn.textContent = editingId ? '💾 Sačuvaj izmjene' : '💗 Dodaj korisnika'; });
+});
+
+function startEdit(id, ime, prezime, email) {
+  editingId = id;
+  $('f-ime').value = ime; $('f-prezime').value = prezime; $('f-email').value = email;
+  formTitle.textContent = 'Uredi korisnika'; formIco.textContent = '✏️';
+  submitBtn.textContent = '💾 Sačuvaj izmjene';
+  cancelBtn.style.display = 'block';
+  modeTag.className = 'mode-tag mode-edit'; modeTag.textContent = 'UPDATE';
+  $('f-ime').focus();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+cancelBtn.addEventListener('click', resetForm);
+
+function resetForm() {
+  editingId = null;
+  $('user-form').reset();
+  formTitle.textContent = 'Dodaj korisnika'; formIco.textContent = '✨';
+  submitBtn.textContent = '💗 Dodaj korisnika';
+  cancelBtn.style.display = 'none';
+  modeTag.className = 'mode-tag mode-create'; modeTag.textContent = 'CREATE';
+  document.querySelectorAll('.field-error').forEach(e => e.style.display = 'none');
+  document.querySelectorAll('input').forEach(e => e.classList.remove('error'));
+}
+
+function deleteUser(id, name) {
+  const doDelete = () => {
+    const formData = new FormData();
+    formData.append('id', id);
+    fetch('delete.php', { method: 'POST', body: formData })
+      .then(r => r.json())
+      .then(data => {
+        if (data.success) { showAlert(data.message, 'success'); if (editingId === id) resetForm(); loadUsers(currentPage); }
+        else showAlert(data.errors.join(' '), 'error');
+      })
+      .catch(() => showAlert('Greška pri brisanju.', 'error'));
+  };
+  if (typeof Swal !== 'undefined') {
+    Swal.fire({
+      title: 'Obrisati korisnika?',
+      html: `Sigurno želiš obrisati <b>${name}</b>?`,
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#e879a0',
+      cancelButtonColor: '#c084fc',
+      confirmButtonText: 'Da, obriši!',
+      cancelButtonText: 'Odustani',
+      background: '#231028', color: '#f5e6fa',
+    }).then(result => { if (result.isConfirmed) doDelete(); });
+  } else {
+    if (confirm(`Obrisati "${name}"?`)) doDelete();
+  }
+}
+
+let searchTimeout;
+searchInput.addEventListener('input', function() {
+  clearTimeout(searchTimeout);
+  searchTimeout = setTimeout(() => { searchQuery = this.value.trim(); loadUsers(1); }, 400);
+});
+
+function escHtml(str) {
+  return String(str).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&#39;');
+}
+
+loadUsers();
